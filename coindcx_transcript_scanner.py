@@ -1,9 +1,7 @@
+
 import requests
 import time
-from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
-# ================= CONFIGURATION =================
 
 BASE_URL = "https://public.coindcx.com"
 INSTRUMENTS_URL = (
@@ -11,21 +9,16 @@ INSTRUMENTS_URL = (
     "active_instruments?margin_currency_short_name[]=USDT"
 )
 
-TIMEFRAME = "5"
+TIMEFRAME = "15"
 CANDLE_LIMIT = 100
 MAX_WORKERS = 5
 REQUEST_TIMEOUT = 15
 
-# ==================================================
-
 
 def get_instruments():
-    """Fetch all active USDT futures instruments."""
-
     try:
         response = requests.get(
-            INSTRUMENTS_URL,
-            timeout=REQUEST_TIMEOUT
+            INSTRUMENTS_URL, timeout=REQUEST_TIMEOUT
         )
         response.raise_for_status()
         data = response.json()
@@ -61,15 +54,13 @@ def get_instruments():
         return sorted(set(instruments))
 
     except Exception as error:
-        print("Instrument error:", error)
+        print("Instrument API error:", error)
         return []
 
 
 def get_candles(pair):
-    """Fetch 5-minute futures candles."""
-
     end_time = int(time.time())
-    start_time = end_time - (CANDLE_LIMIT * 5 * 60)
+    start_time = end_time - (CANDLE_LIMIT * 15 * 60)
 
     url = f"{BASE_URL}/market_data/candlesticks"
 
@@ -83,9 +74,7 @@ def get_candles(pair):
 
     try:
         response = requests.get(
-            url,
-            params=params,
-            timeout=REQUEST_TIMEOUT
+            url, params=params, timeout=REQUEST_TIMEOUT
         )
         response.raise_for_status()
         data = response.json()
@@ -119,13 +108,12 @@ def get_candles(pair):
         candles.sort(key=lambda x: x["time"])
         return candles
 
-    except Exception:
+    except Exception as error:
+        print(f"Candle error {pair}: {error}")
         return []
 
 
 def ema(values, period):
-    """Calculate exponential moving average."""
-
     if len(values) < period:
         return []
 
@@ -141,15 +129,13 @@ def ema(values, period):
 
 
 def candle_strength(candle):
-    """Return candle body strength as a percentage of range."""
-
     candle_range = candle["high"] - candle["low"]
 
     if candle_range <= 0:
         return 0
 
     body = abs(candle["close"] - candle["open"])
-    return (body / candle_range) * 100
+    return body / candle_range * 100
 
 
 def analyze_coin(pair):
@@ -158,7 +144,7 @@ def analyze_coin(pair):
     if len(candles) < 60:
         return None
 
-    # Ignore the currently forming candle.
+    # Ignore currently forming candle.
     candles = candles[:-1]
 
     if len(candles) < 55:
@@ -173,28 +159,23 @@ def analyze_coin(pair):
         return None
 
     latest = candles[-1]
-    previous = candles[-2]
 
     current_ema20 = ema20[-1]
     previous_ema20 = ema20[-4]
     current_ema50 = ema50[-1]
 
-    # Recent market structure levels.
     recent = candles[-21:-2]
+    structure = candles[-9:-2]
 
-    if len(recent) < 15:
+    if len(recent) < 15 or len(structure) < 5:
         return None
 
     recent_high = max(c["high"] for c in recent)
     recent_low = min(c["low"] for c in recent)
 
-    # Previous local structure levels for BOS.
-    structure = candles[-9:-2]
-
     local_high = max(c["high"] for c in structure)
     local_low = min(c["low"] for c in structure)
 
-    # Volume expansion.
     recent_volumes = [c["volume"] for c in candles[-21:-1]]
     average_volume = sum(recent_volumes) / len(recent_volumes)
 
@@ -203,7 +184,6 @@ def analyze_coin(pair):
         and latest["volume"] > average_volume * 1.2
     )
 
-    # Trend before reversal.
     bullish_trend = (
         current_ema20 > current_ema50
         and current_ema20 > previous_ema20
@@ -216,7 +196,6 @@ def analyze_coin(pair):
         and closes[-5] < current_ema50
     )
 
-    # Liquidity sweep: price crosses a level but closes back inside.
     sell_sweep = (
         latest["high"] > recent_high
         and latest["close"] < recent_high
@@ -227,7 +206,6 @@ def analyze_coin(pair):
         and latest["close"] > recent_low
     )
 
-    # Strong opposite-direction candle.
     strong_red = (
         latest["close"] < latest["open"]
         and candle_strength(latest) >= 55
@@ -238,11 +216,9 @@ def analyze_coin(pair):
         and candle_strength(latest) >= 55
     )
 
-    # Break of local market structure.
     bearish_bos = latest["close"] < local_low
     bullish_bos = latest["close"] > local_high
 
-    # Retest and rejection of the broken structure level.
     sell_retest = (
         latest["high"] >= local_low
         and latest["close"] < local_low
@@ -255,7 +231,6 @@ def analyze_coin(pair):
         and latest["close"] > latest["open"]
     )
 
-    # Reversal setup scoring.
     sell_score = 0
     buy_score = 0
 
@@ -293,15 +268,13 @@ def analyze_coin(pair):
         sell_score += 1
         buy_score += 1
 
-    # Only return a signal when reversal confirmation is strong.
     if sell_score >= 6 and sell_score > buy_score:
         return {
             "coin": pair,
             "signal": "SELL",
             "score": sell_score,
             "price": latest["close"],
-            "level": local_low,
-            "time": latest["time"]
+            "level": local_low
         }
 
     if buy_score >= 6 and buy_score > sell_score:
@@ -310,27 +283,23 @@ def analyze_coin(pair):
             "signal": "BUY",
             "score": buy_score,
             "price": latest["close"],
-            "level": local_high,
-            "time": latest["time"]
+            "level": local_high
         }
 
     return None
 
 
 def run_scanner():
-    print("\n======================================")
-    print(" COINDCX TRANSCRIPT REVERSAL SCANNER")
-    print(" TIMEFRAME: 5 MINUTES")
-    print("======================================\n")
+    print("\n========== 15 MIN SCANNER ==========")
 
     instruments = get_instruments()
 
     if not instruments:
-        print("No instruments received. Check API connection.")
+        print("No instruments received. Check API.")
         return
 
-    print("Total instruments found:", len(instruments))
-    print("Scanning all available instruments...\n")
+    print("Total instruments:", len(instruments))
+    print("Scanning all available pairs...")
 
     results = []
 
@@ -347,40 +316,30 @@ def run_scanner():
                 if result:
                     results.append(result)
 
-                    print(
-                        f"{result['signal']} | "
-                        f"{result['coin']} | "
-                        f"Price: {result['price']} | "
-                        f"Score: {result['score']}/9"
-                    )
+            except Exception as error:
+                print("Analysis error:", error)
 
-            except Exception:
-                continue
+    results.sort(key=lambda x: x["score"], reverse=True)
 
-    print("\n========== SCAN COMPLETE ==========")
+    print("\n========== SCAN RESULTS ==========")
+    print("Signals found:", len(results))
 
-    if not results:
-        print("No confirmed BUY/SELL signals right now.")
-    else:
-        results.sort(
-            key=lambda x: x["score"],
-            reverse=True
+    for result in results:
+        print(
+            f"{result['signal']} | {result['coin']} | "
+            f"Entry reference: {result['price']} | "
+            f"Structure: {result['level']} | "
+            f"Score: {result['score']}"
         )
 
-        print("\nFINAL SIGNALS:\n")
+    if not results:
+        print("No confirmed signals in this scan.")
 
-        for result in results:
-            print(
-                f"{result['signal']} | "
-                f"{result['coin']} | "
-                f"Entry reference: {result['price']} | "
-                f"Structure level: {result['level']} | "
-                f"Score: {result['score']}/9"
-            )
+    return results
 
 
 if __name__ == "__main__":
     while True:
         run_scanner()
-        print("\nNext scan in 60 seconds...")
-        time.sleep(60)
+        print("Next scan in 5 minutes...")
+        time.sleep(300)
