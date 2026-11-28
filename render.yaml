@@ -1,0 +1,8 @@
+services:
+  - type: worker
+    name: coindcx-transcript-scanner
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python coindcx_transcript_scanner.py
+    autoDeploy: true
